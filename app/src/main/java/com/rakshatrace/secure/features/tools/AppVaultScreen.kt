@@ -438,8 +438,20 @@ fun AppLockItem(app: AppInfo, modifier: Modifier = Modifier, onToggle: () -> Uni
             )
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = app.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-                Text(text = app.packageName, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                Text(
+                    text = app.name,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = if (app.isLocked) "Protected with App Lock" else "Tap switch to protect",
+                    fontSize = 11.sp,
+                    color = if (app.isLocked) EmeraldSafe else MaterialTheme.colorScheme.outline,
+                    fontWeight = if (app.isLocked) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1
+                )
             }
             Switch(
                 checked = app.isLocked,

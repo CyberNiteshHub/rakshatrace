@@ -1,46 +1,40 @@
 package com.rakshatrace.secure.features.profile
 
-import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
-import com.rakshatrace.secure.ui.theme.*
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import kotlinx.coroutines.launch
-import com.rakshatrace.secure.ui.MainViewModel
-
-import android.util.Log
-import android.widget.Toast
-import com.rakshatrace.secure.utils.RakshaLog
-
 import com.rakshatrace.secure.R
+import com.rakshatrace.secure.ui.MainViewModel
+import com.rakshatrace.secure.ui.theme.*
+import com.rakshatrace.secure.utils.RakshaLog
+import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.util.UUID
 
 @Composable
 fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = CredentialManager.create(context)
+    val credentialManager = remember { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     val authError by viewModel.authError.collectAsState()
 
@@ -52,10 +46,8 @@ fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
         }
     }
 
-    // Dhyan dein: Yeh wahi WEB Client ID honi chahiye jo Supabase me hai
+    // Google OAuth 2.0 Web Client ID registered in Google Cloud Console & Supabase
     val WEB_CLIENT_ID = "869211542027-4u95jjjb782mslvs0mln346bd3fct2cd.apps.googleusercontent.com"
-    var bypassCode by remember { mutableStateOf("") }
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background
@@ -71,7 +63,7 @@ fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
             Image(
                 painter = painterResource(id = R.drawable.rakshatraceheaderlogo),
                 contentDescription = "RakshaTrace",
-                modifier = Modifier.height(220.dp) // Reverted to professional hero size
+                modifier = Modifier.height(220.dp)
             )
             
             Spacer(modifier = Modifier.height(12.dp))
@@ -86,52 +78,76 @@ fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
             Spacer(modifier = Modifier.height(64.dp))
 
             if (isLoading) {
-                CircularProgressIndicator(color = ElectricCyan)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = ElectricCyan)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        "Connecting to Google Account...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             } else {
                 Button(
                     onClick = {
                         isLoading = true
                         coroutineScope.launch {
-                            val googleIdOption = GetGoogleIdOption.Builder()
-                                .setFilterByAuthorizedAccounts(false)
-                                .setServerClientId(WEB_CLIENT_ID)
-                                .setAutoSelectEnabled(false) // Disable auto-select for better reliability
-                                .build()
-
-                            val request = GetCredentialRequest.Builder()
-                                .addCredentialOption(googleIdOption)
-                                .build()
-
                             try {
+                                // Generate SHA-256 Hashed Nonce for Cryptographic IDToken Verification
+                                val rawNonce = UUID.randomUUID().toString()
+                                val bytes = MessageDigest.getInstance("SHA-256").digest(rawNonce.toByteArray())
+                                val hashedNonce = bytes.joinToString("") { "%02x".format(it) }
+
+                                val googleIdOption = GetGoogleIdOption.Builder()
+                                    .setFilterByAuthorizedAccounts(false)
+                                    .setServerClientId(WEB_CLIENT_ID)
+                                    .setNonce(hashedNonce)
+                                    .setAutoSelectEnabled(false)
+                                    .build()
+
+                                val request = GetCredentialRequest.Builder()
+                                    .addCredentialOption(googleIdOption)
+                                    .build()
+
                                 val result = credentialManager.getCredential(context, request)
                                 val credential = result.credential
                                 
                                 if (credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                                     val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                                    RakshaLog.i("LoginAuth", "Parsed Google ID Token successfully.")
+                                    RakshaLog.i("LoginAuth", "Google ID Token retrieved successfully.")
                                     
                                     viewModel.signInWithSupabase(
                                         idTokenString = googleIdTokenCredential.idToken,
                                         name = googleIdTokenCredential.displayName ?: "User",
-                                        photoUrl = googleIdTokenCredential.profilePictureUri?.toString()
+                                        photoUrl = googleIdTokenCredential.profilePictureUri?.toString(),
+                                        rawNonce = rawNonce
                                     )
                                 } else {
-                                    RakshaLog.e("LoginAuth", "Unexpected credential type.")
+                                    RakshaLog.e("LoginAuth", "Unexpected credential type: ${credential.type}")
                                     isLoading = false
-                                    Toast.makeText(context, "Unexpected login type. Please try again.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Unexpected sign-in response. Please try again.", Toast.LENGTH_SHORT).show()
                                 }
-                            } catch (e: androidx.credentials.exceptions.GetCredentialException) {
+                            } catch (e: NoCredentialException) {
                                 isLoading = false
-                                if (e is androidx.credentials.exceptions.GetCredentialCancellationException) {
-                                    RakshaLog.i("LoginAuth", "User cancelled sign-in.")
-                                } else {
-                                    RakshaLog.e("LoginAuth", "Credential Manager Error")
-                                    Toast.makeText(context, "Sign-in Error. Please try again.", Toast.LENGTH_LONG).show()
-                                }
+                                RakshaLog.e("LoginAuth", "No Google Account found on device.")
+                                Toast.makeText(context, "No Google Account found. Please add a Google account in Android Settings.", Toast.LENGTH_LONG).show()
+                            } catch (e: GetCredentialCancellationException) {
+                                isLoading = false
+                                RakshaLog.i("LoginAuth", "Sign-in cancelled by user.")
+                                Toast.makeText(context, "Sign-in cancelled.", Toast.LENGTH_SHORT).show()
+                            } catch (e: GetCredentialProviderConfigurationException) {
+                                isLoading = false
+                                RakshaLog.e("LoginAuth", "Google Play Services configuration issue.")
+                                Toast.makeText(context, "Google Play Services required. Please update Google Play Services.", Toast.LENGTH_LONG).show()
+                            } catch (e: GetCredentialException) {
+                                isLoading = false
+                                RakshaLog.e("LoginAuth", "GetCredentialException: ${e.type} - ${e.message}")
+                                Toast.makeText(context, "Sign-in failed. Please verify internet & Google Account.", Toast.LENGTH_LONG).show()
                             } catch (e: Exception) {
-                                RakshaLog.e("LoginAuth", "General Auth Error")
-                                Toast.makeText(context, "Auth Error. Please try again.", Toast.LENGTH_LONG).show()
                                 isLoading = false
+                                RakshaLog.e("LoginAuth", "Auth Exception: ${e.javaClass.simpleName} - ${e.message}")
+                                Toast.makeText(context, "Sign-in Error. Please try again.", Toast.LENGTH_LONG).show()
                             }
                         }
                     },
@@ -143,7 +159,6 @@ fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Assuming you have a google logo or just text for now
                         Text(
                             "CONTINUE WITH GOOGLE",
                             color = MaterialTheme.colorScheme.onSurface,
@@ -152,58 +167,9 @@ fun LoginScreen(viewModel: MainViewModel, onLoginSuccess: () -> Unit) {
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Developer Bypass Option
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                    Text(
-                        "OR",
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                OutlinedTextField(
-                    value = bypassCode,
-                    onValueChange = { bypassCode = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Developer Access Code", color = MaterialTheme.colorScheme.outline) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    trailingIcon = {
-                        TextButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                if (bypassCode == "2556") {
-                                    viewModel.devBypassLogin()
-                                } else {
-                                    Toast.makeText(context, "Invalid Code", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        ) {
-                            Text("ENTER", color = ElectricCyan, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(32.dp))
             
             Text(
                 text = "By continuing, you agree to our Privacy Policy and Terms of Service.",

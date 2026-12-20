@@ -1,15 +1,39 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Class files
+*.class
+
+# Generated build directories
+/build
+*/build
+.gradle/
+/captures
+.externalNativeBuild
+.cxx
+
+# Android Studio & IDE settings
+.idea/
 *.iml
-.gradle
-/local.properties
+.DS_Store
+Thumbs.db
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Local configuration & environment variables (SDK paths, local API keys)
 local.properties
+
+# Keystores & Signing Keys
+*.jks
+*.keystore
+release-key.p12
+
+# Agent Artifacts
+.artifacts/

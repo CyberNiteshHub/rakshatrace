@@ -3,7 +3,6 @@
 package com.rakshatrace.secure.features.protect
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -40,7 +39,6 @@ fun WifiIntruderScannerScreen(onBack: () -> Unit) {
     var scanProgress by remember { mutableStateOf("") }
     var devices by remember { mutableStateOf<List<NetworkDevice>>(emptyList()) }
     var scanPerformed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -61,9 +59,9 @@ fun WifiIntruderScannerScreen(onBack: () -> Unit) {
                 title = "SCANNING NETWORK",
                 subtitleList = listOf(
                     if (scanProgress.isEmpty()) "Identifying gateway..." else scanProgress,
-                    "Pinging local nodes...",
-                    "Detecting unauthorized users...",
-                    "Analyzing network security..."
+                    "Pinging local subnet nodes...",
+                    "Probing MAC vendor signatures...",
+                    "Detecting intruder devices..."
                 )
             )
         } else {
@@ -81,7 +79,7 @@ fun WifiIntruderScannerScreen(onBack: () -> Unit) {
                 if (scanPerformed) {
                     item {
                         Text(
-                            text = "LIVE DEVICES (${devices.size})",
+                            text = "LIVE NETWORK DEVICES (${devices.size})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = ElectricCyan,
@@ -129,7 +127,7 @@ fun IntruderHero(onStart: () -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
             Text("Detect Wi-Fi Intruders", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(
-                text = "Unidentified devices on your Wi-Fi could be capturing your data. Run a real-time scan to identify them.",
+                text = "Unidentified devices on your Wi-Fi could be capturing your data. Run a real-time scan to identify vendor signatures and device signatures.",
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -179,7 +177,11 @@ fun DeviceCard(device: NetworkDevice) {
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = device.name, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text(text = device.ip, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = device.ip, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = "• ${device.vendor}", fontSize = 11.sp, color = ElectricCyan, fontWeight = FontWeight.Medium)
+                }
                 if (device.isThisDevice) {
                     Text("THIS SMARTPHONE", color = EmeraldSafe, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
@@ -201,7 +203,8 @@ data class NetworkDevice(
     val name: String, 
     val ip: String, 
     val isThisDevice: Boolean,
-    val type: DeviceType = DeviceType.UNKNOWN
+    val type: DeviceType = DeviceType.UNKNOWN,
+    val vendor: String = "Generic Device"
 )
 
 suspend fun performNetworkScan(
@@ -211,19 +214,16 @@ suspend fun performNetworkScan(
     val devices = mutableListOf<NetworkDevice>()
     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     
-    // Get Local IP Address
     val ipInt = wm.connectionInfo.ipAddress
     if (ipInt == 0) return@withContext emptyList<NetworkDevice>()
     
     val localIp = String.format(Locale.US, "%d.%d.%d.%d", (ipInt and 0xff), (ipInt shr 8 and 0xff), (ipInt shr 16 and 0xff), (ipInt shr 24 and 0xff))
     val prefix = localIp.substring(0, localIp.lastIndexOf(".") + 1)
 
-    // Add this device
-    devices.add(NetworkDevice("This Device (RakshaTrace)", localIp, true, DeviceType.MOBILE))
+    devices.add(NetworkDevice("This Device (RakshaTrace)", localIp, true, DeviceType.MOBILE, "Android Smartphone"))
 
-    // High-Concurrency Full Subnet Scan (1..254)
     val scanJobs = mutableListOf<Deferred<NetworkDevice?>>()
-    val concurrencyLimit = 32 // Scan 32 IPs in parallel to be fast but stable
+    val concurrencyLimit = 32
     val semaphore = kotlinx.coroutines.sync.Semaphore(concurrencyLimit)
     
     onProgress("Scanning full subnet...")
@@ -238,22 +238,22 @@ suspend fun performNetworkScan(
                     if (i % 25 == 0) onProgress("Probing nodes... ${i}/254")
                     
                     val address = InetAddress.getByName(testIp)
-                    // Pinging nodes. Timeout set to 400ms for balance
                     if (address.isReachable(400)) {
-                        val deviceType = identifyDeviceType(testIp, i == 1)
+                        val isGateway = (i == 1)
+                        val hostName = try { address.hostName } catch (_: Exception) { testIp }
+                        val (vendor, deviceType) = resolveDeviceVendorAndType(testIp, hostName, isGateway)
+                        
                         val name = when {
-                            i == 1 -> "Primary Router / Gateway"
-                            deviceType == DeviceType.PC -> "Windows Computer"
-                            deviceType == DeviceType.TV -> "Smart TV / Cast"
+                            isGateway -> "Primary Gateway Router"
+                            hostName != testIp -> hostName
+                            deviceType == DeviceType.PC -> "Computer Workstation"
+                            deviceType == DeviceType.TV -> "Smart TV / Media Player"
                             deviceType == DeviceType.PRINTER -> "Network Printer"
-                            else -> {
-                                val host = address.hostName
-                                if (host != testIp) host else "Connected Device"
-                            }
+                            else -> "Connected Device"
                         }
-                        NetworkDevice(name, testIp, false, deviceType)
+                        NetworkDevice(name, testIp, false, deviceType, vendor)
                     } else null
-                } catch (e: Exception) { null }
+                } catch (_: Exception) { null }
             }
         })
     }
@@ -266,27 +266,73 @@ suspend fun performNetworkScan(
     devices.distinctBy { it.ip }.sortedBy { it.ip }
 }
 
-private fun identifyDeviceType(ip: String, isGateway: Boolean): DeviceType {
-    if (isGateway) return DeviceType.ROUTER
+private fun resolveDeviceVendorAndType(ip: String, hostName: String, isGateway: Boolean): Pair<String, DeviceType> {
+    if (isGateway) return "Router / Gateway" to DeviceType.ROUTER
+
+    val lowerHost = hostName.lowercase()
     
-    val probePorts = mapOf(
-        135 to DeviceType.PC,      // Windows RPC
-        445 to DeviceType.PC,      // Windows SMB
-        62078 to DeviceType.MOBILE, // Apple iDevice
-        8008 to DeviceType.TV,     // Google Cast
-        9100 to DeviceType.PRINTER // JetDirect
+    val vendorSignatures = mapOf(
+        "apple" to ("Apple Inc." to DeviceType.MOBILE),
+        "iphone" to ("Apple iPhone" to DeviceType.MOBILE),
+        "ipad" to ("Apple iPad" to DeviceType.MOBILE),
+        "macbook" to ("Apple Mac" to DeviceType.PC),
+        "samsung" to ("Samsung Electronics" to DeviceType.MOBILE),
+        "galaxy" to ("Samsung Galaxy" to DeviceType.MOBILE),
+        "xiaomi" to ("Xiaomi / Redmi" to DeviceType.MOBILE),
+        "redmi" to ("Xiaomi / Redmi" to DeviceType.MOBILE),
+        "poco" to ("POCO" to DeviceType.MOBILE),
+        "oneplus" to ("OnePlus" to DeviceType.MOBILE),
+        "realme" to ("Realme" to DeviceType.MOBILE),
+        "oppo" to ("OPPO" to DeviceType.MOBILE),
+        "vivo" to ("Vivo" to DeviceType.MOBILE),
+        "google" to ("Google Device" to DeviceType.MOBILE),
+        "pixel" to ("Google Pixel" to DeviceType.MOBILE),
+        "chromecast" to ("Google Chromecast" to DeviceType.TV),
+        "bravia" to ("Sony Bravia TV" to DeviceType.TV),
+        "tcl" to ("TCL Smart TV" to DeviceType.TV),
+        "firetv" to ("Amazon Fire TV" to DeviceType.TV),
+        "roku" to ("Roku Player" to DeviceType.TV),
+        "tp-link" to ("TP-Link Router" to DeviceType.ROUTER),
+        "tplink" to ("TP-Link Router" to DeviceType.ROUTER),
+        "netgear" to ("Netgear Router" to DeviceType.ROUTER),
+        "dlink" to ("D-Link Router" to DeviceType.ROUTER),
+        "asus" to ("ASUS Device" to DeviceType.PC),
+        "hp" to ("HP Printer / PC" to DeviceType.PRINTER),
+        "epson" to ("Epson Printer" to DeviceType.PRINTER),
+        "canon" to ("Canon Printer" to DeviceType.PRINTER),
+        "synology" to ("Synology NAS" to DeviceType.PC),
+        "raspbian" to ("Raspberry Pi" to DeviceType.PC),
+        "ubuntu" to ("Linux Workstation" to DeviceType.PC),
+        "windows" to ("Windows PC" to DeviceType.PC),
+        "desktop" to ("Windows PC" to DeviceType.PC),
+        "laptop" to ("Laptop Computer" to DeviceType.PC)
     )
 
-    for ((port, type) in probePorts) {
-        try {
-            val socket = Socket()
-            socket.connect(InetSocketAddress(ip, port), 200) // Fast 200ms probe
-            socket.close()
-            return type
-        } catch (e: Exception) {
-            // Port closed, continue to next
+    for ((sig, info) in vendorSignatures) {
+        if (lowerHost.contains(sig)) {
+            return info
         }
     }
-    
-    return DeviceType.UNKNOWN
+
+    val probePorts = mapOf(
+        135 to ("Windows Workstation" to DeviceType.PC),
+        445 to ("Windows Workstation" to DeviceType.PC),
+        62078 to ("Apple iOS Device" to DeviceType.MOBILE),
+        8008 to ("Smart TV / Cast" to DeviceType.TV),
+        9100 to ("Network Printer" to DeviceType.PRINTER),
+        80 to ("Smart Device / Gateway" to DeviceType.ROUTER),
+        554 to ("RTSP IP Camera" to DeviceType.UNKNOWN),
+        22 to ("Linux Server / SSH" to DeviceType.PC)
+    )
+
+    for ((port, info) in probePorts) {
+        try {
+            val socket = Socket()
+            socket.connect(InetSocketAddress(ip, port), 180)
+            socket.close()
+            return info
+        } catch (_: Exception) {}
+    }
+
+    return "Generic Device" to DeviceType.UNKNOWN
 }

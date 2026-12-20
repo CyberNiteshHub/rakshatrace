@@ -61,6 +61,18 @@ fun SpyAppScannerScreen(onBack: () -> Unit) {
         }
     }
 
+    // Auto-refresh when returning to screen (e.g. after uninstalling a spy app)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                isScanning = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
 
     Scaffold(

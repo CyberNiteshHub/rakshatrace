@@ -62,6 +62,29 @@ fun SmsFraudProtectionScreen(onBack: () -> Unit, viewModel: MainViewModel = view
         }
     }
 
+    // Auto-refresh scan when returning from Settings or permission dialog
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val hasSmsPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.READ_SMS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                if (hasSmsPermission && !scanPerformed && !isFullScanning) {
+                    isFullScanning = true
+                    scope.launch {
+                        scanResults = scanInboxForScams(context)
+                        isFullScanning = false
+                        scanPerformed = true
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -404,6 +427,12 @@ fun verifySmsWithHeuristics(sender: String, body: String): CloudVerifyResult {
     
     if (scamKeywords.containsMatchIn(body)) score += 20
     if (financialKeywords.containsMatchIn(body)) score += 30
+
+    // Regional Hinglish Scam Heuristic Integration
+    val hinglishAudit = com.rakshatrace.secure.features.tools.auditHinglishScamPatterns(body)
+    if (hinglishAudit.isScamPattern) {
+        score += hinglishAudit.scoreDeduction
+    }
     
     val isPrivateNumber = cleanSender.length >= 10 && cleanSender.all { it.isDigit() }
     if (isPrivateNumber) score += 20
@@ -415,12 +444,20 @@ fun verifySmsWithHeuristics(sender: String, body: String): CloudVerifyResult {
     }
 
     // 6. Final Classification
+    val finalReason = when {
+        hinglishAudit.isScamPattern -> hinglishAudit.flagReason ?: "High Risk: Regional Hinglish Fraud Pattern"
+        score >= 60 -> "High Risk: Phishing / Malicious Intent"
+        score >= 30 -> "Suspicious Message: Verify Sender"
+        lowerBody.contains("recharge") || lowerBody.contains("validity") || lowerBody.contains("plan") || lowerBody.contains("expired") -> "Operator Service Message"
+        else -> "Verified or Personal Message"
+    }
+
     return when {
-        score >= 60 -> CloudVerifyResult("DANGER", "High Risk: Phishing / Malicious Intent")
-        score >= 30 -> CloudVerifyResult("WARNING", "Suspicious Message: Verify Sender")
+        score >= 60 -> CloudVerifyResult("DANGER", finalReason)
+        score >= 30 -> CloudVerifyResult("WARNING", finalReason)
         lowerBody.contains("recharge") || lowerBody.contains("validity") || lowerBody.contains("plan") || lowerBody.contains("expired") -> 
-            CloudVerifyResult("SERVICE", "Operator Service Message")
-        else -> CloudVerifyResult("SAFE", "Verified or Personal Message")
+            CloudVerifyResult("SERVICE", finalReason)
+        else -> CloudVerifyResult("SAFE", finalReason)
     }
 }
 

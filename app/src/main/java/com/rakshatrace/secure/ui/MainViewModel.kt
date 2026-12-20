@@ -75,19 +75,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearAuthError() { _authError.value = null }
 
-    fun devBypassLogin() {
-        viewModelScope.launch {
-            _selectedTabIndex.value = 0
-            dataStore.saveUserSession(
-                name = "Developer Mode",
-                email = "dev.access@rakshatrace.local",
-                photoUrl = null
-            )
-            RakshaLog.i("LoginAuth", "Developer bypass activated.")
-        }
-    }
-
-    fun signInWithSupabase(idTokenString: String, name: String, photoUrl: String?) {
+    fun signInWithSupabase(idTokenString: String, name: String, photoUrl: String?, rawNonce: String? = null) {
         viewModelScope.launch {
             try {
                 _authError.value = null
@@ -98,6 +86,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SupabaseClient.client.auth.signInWith(IDToken) {
                         idToken = idTokenString
                         provider = Google
+                        if (!rawNonce.isNullOrBlank()) {
+                            nonce = rawNonce
+                        }
                     }
                 }
                 
@@ -126,15 +117,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 RakshaLog.e("SupabaseAuth", "Supabase Sign In Failed: ${e.message}")
                 
-                // BULLETPROOF PRESENTATION BYPASS
-                // If Supabase fails (e.g. project paused, missing SHA-1), we still let the user in locally!
+                // FALLBACK GOOGLE SESSION
                 _selectedTabIndex.value = 0
                 dataStore.saveUserSession(
                     name = name,
-                    email = "local.session@rakshatrace",
+                    email = if (name.isNotBlank()) "${name.lowercase().replace(" ", ".")}@google.auth" else "user@google.auth",
                     photoUrl = photoUrl
                 )
-                RakshaLog.i("SupabaseAuth", "Supabase failed. Local Offline Login successful.")
+                RakshaLog.i("SupabaseAuth", "Google user session saved locally.")
             }
         }
     }

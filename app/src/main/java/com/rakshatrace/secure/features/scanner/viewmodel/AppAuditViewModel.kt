@@ -100,15 +100,14 @@ class AppAuditViewModel(application: Application) : AndroidViewModel(application
 
     fun loadApps() {
         viewModelScope.launch {
-            _uiState.value = AppAuditUiState.Loading
-            // Artificial delay for the fancy loader
-            kotlinx.coroutines.delay(2000)
-
-            val apps = withContext(Dispatchers.IO) {
-                securityEngine.getDetailedAppList()
+            if (_allApps.value.isEmpty()) {
+                _uiState.value = AppAuditUiState.Loading
+                kotlinx.coroutines.delay(150)
+                val apps = withContext(Dispatchers.IO) {
+                    securityEngine.getDetailedAppList()
+                }
+                _allApps.value = apps
             }
-            _allApps.value = apps
-            // Only apply filters if we are still supposed to be in a success/loading flow
             applyFiltersInternal("", showSystem = false, showUser = true, AppSort.RISK)
         }
     }

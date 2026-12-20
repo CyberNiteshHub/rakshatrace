@@ -63,9 +63,34 @@ fun FileScannerScreen(onBack: () -> Unit) {
     var fileToDelete by remember { mutableStateOf<ScannedFile?>(null) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
     
-    val hasAllFilesAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else true
+    var hasAllFilesAccess by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Environment.isExternalStorageManager()
+            } else true
+        )
+    }
+
+    // Auto-refresh when returning from System Settings
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val updatedAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Environment.isExternalStorageManager()
+                } else true
+                
+                if (updatedAccess != hasAllFilesAccess) {
+                    hasAllFilesAccess = updatedAccess
+                }
+                if (updatedAccess && auditResult == null) {
+                    isScanning = true // Instantly trigger deep scan!
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
 
@@ -326,18 +351,21 @@ fun ScannedFileCard(file: ScannedFile, accentColor: Color, onDelete: () -> Unit,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isLight) 2.dp else 0.dp),
-        border = if (!isLight) androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.1f)) else null
+        border = if (!isLight) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) else null
     ) {
         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(accentColor.copy(alpha = 0.1f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (file.icon != null) {
                     Image(
                         bitmap = file.icon.asImageBitmap(),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxSize().padding(6.dp)
+                        modifier = Modifier.fillMaxSize().padding(4.dp)
                     )
                 } else {
                     Icon(

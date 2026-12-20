@@ -5,6 +5,7 @@ import com.rakshatrace.secure.utils.RakshaLog
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -15,7 +16,7 @@ import java.net.URL
 /**
  * Core Engine for RakshaTrace AI features.
  * Primary route: Supabase Edge Function (Highly Secure).
- * Fallback route: Direct REST API (For local testing/developer bypass).
+ * Fallback route: Direct REST API (Gemini REST API).
  */
 object RakshaAIEngine {
     
@@ -28,7 +29,7 @@ object RakshaAIEngine {
     private suspend fun callAiApi(promptText: String): String = withContext(Dispatchers.IO) {
         val token = SupabaseClient.client.auth.currentAccessTokenOrNull()
         
-        // If user is not logged in via Supabase (e.g. using Dev Bypass), use fallback.
+        // If user is not logged in via Supabase, use fallback direct Gemini API.
         if (token == null) {
             RakshaLog.i("RakshaAI", "No Supabase session. Using local fallback engine.")
             return@withContext executeFallbackDirectCall(promptText)
@@ -45,8 +46,7 @@ object RakshaAIEngine {
             connection.readTimeout = 15000
             connection.doOutput = true
 
-            val cleanPrompt = promptText.replace("\"", "\\\"").replace("\n", " ")
-            val jsonPayload = JSONObject().apply { put("prompt", cleanPrompt) }
+            val jsonPayload = JSONObject().apply { put("prompt", promptText) }
 
             OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
                 writer.write(jsonPayload.toString())
@@ -59,7 +59,6 @@ object RakshaAIEngine {
                 val jsonObject = JSONObject(responseString)
                 return@withContext jsonObject.optString("reply", "No analysis generated.")
             } else {
-                // If the Edge function fails (e.g., not deployed yet), fail over to direct API
                 RakshaLog.i("RakshaAI", "Edge function returned ${connection.responseCode}. Falling back to direct API.")
                 return@withContext executeFallbackDirectCall(promptText)
             }
@@ -69,42 +68,43 @@ object RakshaAIEngine {
         }
     }
 
-    /**
-     * Fallback mechanism to ensure the presentation works even if the backend isn't deployed.
-     */
     private fun executeFallbackDirectCall(promptText: String): String {
         try {
-            // FIXED MODEL NAME: Using the Google-mandated version 'gemini-3.5-flash-lite' as per their explicit error message.
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$fbToken")
             val connection = url.openConnection() as HttpURLConnection
             connection.requestMethod = "POST"
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.connectTimeout = 10000
+            connection.readTimeout = 15000
             connection.doOutput = true
 
-            val cleanPrompt = promptText.replace("\"", "\\\"").replace("\n", " ")
-            val fullPrompt = """
+            val fullSystemPrompt = """
                 You are Raksha AI, an advanced, friendly, and highly intelligent cybersecurity assistant built into the RakshaTrace Android App. 
 
                 Rules:
-                1. LANGUAGE MATCHING: You MUST reply in the exact language the user uses. If they use English, reply in English. If they use 'Hinglish' (Hindi written in English like 'kaise ho' or 'bhai kaisa hai'), you MUST reply in natural, friendly Hinglish.
-                2. CASUAL CHAT: If the user says hello, greets you, or makes casual conversation, reply warmly and naturally like a helpful human assistant. Do NOT analyze their greeting for malware or security risks. Just say hello back and ask how you can help secure their device.
-                3. SECURITY EXPERTISE: If the user asks about scams, links, permissions, viruses, or hacking, provide deep, highly detailed, and accurate technical advice. Use simple words so non-technical users can understand.
-                4. FORMATTING: Use emojis, bullet points, and short paragraphs to make your answer easy to read on a mobile screen.
+                1. LANGUAGE MATCHING: You MUST reply in the exact language the user uses. If they use English, reply in English. If they use 'Hinglish' (Hindi written in English), reply in natural, friendly Hinglish.
+                2. CASUAL CHAT: Reply warmly and naturally for greetings.
+                3. SECURITY EXPERTISE: Provide accurate technical advice using simple words for non-technical users.
+                4. NUMBERS & DIGITS: Always use numeric digits for scores, numbers, and percentages (e.g. 92% or 92/100). Never spell out numbers as words like 'ninety-two percent'.
 
-                User Message: $cleanPrompt
-                Raksha AI Response:
-            """.trimIndent().replace("\"", "\\\"").replace("\n", " ")
-            
-            val payload = """
-                {
-                  "contents": [{
-                    "parts": [{"text": "$fullPrompt"}]
-                  }]
-                }
+                User Message / Context:
+                $promptText
             """.trimIndent()
 
+            val jsonPayload = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("text", fullSystemPrompt)
+                            })
+                        })
+                    })
+                })
+            }
+
             OutputStreamWriter(connection.outputStream, "UTF-8").use { writer ->
-                writer.write(payload)
+                writer.write(jsonPayload.toString())
                 writer.flush()
             }
 
@@ -128,8 +128,6 @@ object RakshaAIEngine {
             } else {
                 val errStream = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: "No error body"
                 RakshaLog.e("RakshaAI", "Fallback HTTP Error: ${connection.responseCode} -> $errStream")
-                
-                // Expose exactly what Google says in the Chat UI for instant debugging
                 return try {
                     val errorObj = JSONObject(errStream).getJSONObject("error")
                     "AI Error: ${errorObj.getString("message")}"
@@ -143,21 +141,37 @@ object RakshaAIEngine {
         }
     }
 
-
-    /**
-     * Generates a security briefing based on the provided context.
-     */
     suspend fun generateSecurityBriefing(deviceContext: String): String {
         val prompt = """
-            Provide a very brief (2 sentences), personalized daily security briefing.
-            Use the provided device context to give specific, actionable advice.
-            Do not introduce yourself, just provide the briefing.
+            Provide a strictly 1 to 2 short lines, highly professional daily security status briefing based on this context.
+            Rules:
+            1. Keep it under 20 words total (strictly 1 or 2 concise lines).
+            2. Do NOT use any emojis, emoticons, or special symbol characters.
+            3. Use NUMERIC DIGITS for all numbers and percentages (e.g. use "92%" or "92/100", NEVER spell out numbers like "ninety-two percent").
+            4. Focus only on actionable security status.
             
             Device Context:
             $deviceContext
         """.trimIndent()
         
-        return callAiApi(prompt)
+        val rawResponse = callAiApi(prompt)
+        val cleanNoEmoji = rawResponse.replace(Regex("[\\p{So}\\p{Cn}]"), "").trim()
+        return formatNumberWordsToDigits(cleanNoEmoji)
+    }
+
+    private fun formatNumberWordsToDigits(text: String): String {
+        var result = text
+        val numberMap = mapOf(
+            "one hundred" to "100", "ninety-nine" to "99", "ninety-eight" to "98", "ninety-seven" to "97",
+            "ninety-six" to "96", "ninety-five" to "95", "ninety-four" to "94", "ninety-three" to "93",
+            "ninety-two" to "92", "ninety-one" to "91", "ninety" to "90", "eighty-five" to "85",
+            "eighty" to "80", "seventy-five" to "75", "seventy" to "70", "sixty-five" to "65",
+            "sixty" to "60", "fifty-five" to "55", "fifty" to "50", "percent" to "%"
+        )
+        for ((word, digit) in numberMap) {
+            result = result.replace(Regex("(?i)\\b$word\\b"), digit)
+        }
+        return result
     }
 
     suspend fun askWithContext(userMessage: String, hiddenContext: String): String {
@@ -169,9 +183,6 @@ object RakshaAIEngine {
         return callAiApi(combinedPrompt)
     }
 
-    /**
-     * Analyzes a specific URL or SMS for phishing indicators.
-     */
     suspend fun analyzeThreat(threatType: String, contentToAnalyze: String): String {
         val prompt = """
             Analyze the following $threatType for potential risks, scams, or phishing attempts.

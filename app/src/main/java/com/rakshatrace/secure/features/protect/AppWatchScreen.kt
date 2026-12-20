@@ -28,6 +28,7 @@ import com.rakshatrace.secure.domain.model.Severity
 import com.rakshatrace.secure.ui.theme.*
 import com.rakshatrace.secure.utils.RakshaIntents
 import com.rakshatrace.secure.ui.components.FancyRadarLoader
+import kotlinx.coroutines.launch
 
 @Composable
 fun AppWatchScreen(onBack: () -> Unit) {
@@ -38,6 +39,8 @@ fun AppWatchScreen(onBack: () -> Unit) {
     var isLoading by remember { mutableStateOf(true) }
     var selectedFilter by remember { mutableStateOf("ALL") }
 
+    val scope = rememberCoroutineScope()
+
     LaunchedEffect(Unit) {
         isLoading = true
         kotlinx.coroutines.delay(1500)
@@ -45,6 +48,27 @@ fun AppWatchScreen(onBack: () -> Unit) {
             .filter { it.riskLevel == Severity.CRITICAL || it.riskLevel == Severity.HIGH }
         filteredApps = allHighRiskApps
         isLoading = false
+    }
+
+    // Auto-refresh when returning from Settings or uninstalling apps
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    allHighRiskApps = engine.getDetailedAppList()
+                        .filter { it.riskLevel == Severity.CRITICAL || it.riskLevel == Severity.HIGH }
+                    filteredApps = when(selectedFilter) {
+                        "CRITICAL" -> allHighRiskApps.filter { it.riskLevel == Severity.CRITICAL }
+                        "HIGH" -> allHighRiskApps.filter { it.riskLevel == Severity.HIGH }
+                        else -> allHighRiskApps
+                    }
+                    isLoading = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(selectedFilter) {

@@ -148,7 +148,14 @@ fun PrivacyDashboardContent(
     // Fill counts based on real granted permissions
     val fullStats = categories.map { cat ->
         val count = apps.count { app -> 
-            app.permissions.any { it.category == cat.tag && it.isGranted } 
+            app.permissions.any { perm ->
+                perm.isGranted && (
+                    perm.category.equals(cat.tag, ignoreCase = true) ||
+                    perm.category.equals(cat.label, ignoreCase = true) ||
+                    perm.name.uppercase().contains(cat.tag.replace(" ", "_")) ||
+                    (cat.tag == "FILES" && (perm.category == "PHOTOS AND VIDEOS" || perm.category == "MUSIC AND AUDIO" || perm.name.uppercase().contains("STORAGE")))
+                )
+            } 
         }
         cat.copy(count = count)
     }.filter { it.count > 0 }.sortedByDescending { it.count }

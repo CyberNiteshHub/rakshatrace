@@ -45,7 +45,7 @@ data class ChatMessage(
 class RakshaChatViewModel : ViewModel() {
     private val _messages = MutableStateFlow<List<ChatMessage>>(
         listOf(ChatMessage(
-            text = "System initialized. I am Raksha AI, your embedded cybersecurity analyst. I am equipped to analyze suspicious links, audit application permissions, and decode potentially malicious messages. Please provide the data you wish to investigate.", 
+            text = "Hello! I am Raksha AI, your cybersecurity analyst.\nHow can I help protect your device today?", 
             isUser = false
         ))
     )

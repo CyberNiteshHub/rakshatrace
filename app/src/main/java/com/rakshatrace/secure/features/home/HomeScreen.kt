@@ -230,7 +230,7 @@ fun AIBriefingCard(briefing: String, onClick: () -> Unit) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = "AI", tint = ElectricCyan, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "RAKSHA AI ANALYST",
+                    text = "RAKSHA AI ASSISTANT",
                     style = MaterialTheme.typography.labelMedium,
                     color = ElectricCyan,
                     fontWeight = FontWeight.Bold,
@@ -244,8 +244,9 @@ fun AIBriefingCard(briefing: String, onClick: () -> Unit) {
             
             Spacer(modifier = Modifier.height(16.dp))
             
+            val cleanBriefing = briefing.replace(Regex("[\\p{So}\\p{Cn}]"), "").trim()
             Text(
-                text = briefing,
+                text = cleanBriefing,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 14.sp,
                 lineHeight = 22.sp,

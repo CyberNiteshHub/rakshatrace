@@ -48,7 +48,7 @@ class AppLockViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope, SharingStarted.Eagerly, emptySet()
     )
 
-    val appList = combine(_installedApps, lockedPackages, _uiLockedPackages, _searchQuery) { apps, locked, uiLocked, query ->
+    val appList = combine(_installedApps, lockedPackages, _searchQuery) { apps, locked, query ->
         apps.map { app ->
             AppInfo(
                 name = app.loadLabel(packageManager).toString(),
@@ -57,9 +57,9 @@ class AppLockViewModel(application: Application) : AndroidViewModel(application)
                 isLocked = locked.contains(app.packageName)
             )
         }.filter { 
-            it.name.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+            it.name.contains(query, ignoreCase = true)
         }.sortedWith(
-            compareByDescending<AppInfo> { uiLocked.contains(it.packageName) }
+            compareByDescending<AppInfo> { it.isLocked }
                 .thenBy { it.name.lowercase() }
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -128,12 +128,7 @@ class AppLockViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleAppLock(packageName: String) {
         viewModelScope.launch {
-            // Update DataStore immediately for the service
             dataStore.togglePackageLock(packageName)
-            
-            // Wait for 1.5 seconds before updating the UI sorting
-            delay(1500)
-            _uiLockedPackages.value = lockedPackages.value
         }
     }
 
